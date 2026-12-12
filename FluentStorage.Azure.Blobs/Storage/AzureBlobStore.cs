@@ -111,15 +111,14 @@ public class AzureBlobStore : StoreBase, IAzureBlobStore {
 		BlockBlobClient client = container.GetBlockBlobClient(path);
 
 		try {
-			// Backward compatibility: Explicitly handle empty blobs to ensure they return a MemoryStream,
-			// preserving the behavior of the old implementation.
-			var properties = await client.GetPropertiesAsync(cancellationToken: cancellationToken).ConfigureAwait(false);
-
-			if (properties.Value.ContentLength == 0) {
+			var stream = await client.OpenReadAsync(cancellationToken: cancellationToken).ConfigureAwait(false);
+			if (stream.Length == 0) {
+				// Preserve the MemoryStream returned for empty blobs.
+				stream.Dispose();
 				return new MemoryStream();
 			}
 
-			return await client.OpenReadAsync(cancellationToken: cancellationToken).ConfigureAwait(false);
+			return stream;
 		}
 		catch (RequestFailedException ex) when (ex.ErrorCode == "BlobNotFound") {
 			return null;
