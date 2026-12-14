@@ -128,10 +128,8 @@ public class AzureFilesStore : StoreBase {
 			await file.CreateAsync(length, cancellationToken: cancellationToken).ConfigureAwait(false);
 
 			if (length > 0) {
-				await file.UploadRangeAsync(
-					new HttpRange(0, length),
-					uploadStream,
-					cancellationToken: cancellationToken).ConfigureAwait(false);
+				// Let the SDK split uploads larger than the 4 MiB range limit.
+				await file.UploadAsync(uploadStream, cancellationToken: cancellationToken).ConfigureAwait(false);
 			}
 		}
 		finally {
