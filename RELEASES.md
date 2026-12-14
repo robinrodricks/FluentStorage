@@ -2,6 +2,13 @@
 
 **Please read the [Migration Guide](https://github.com/robinrodricks/FluentStorage/wiki/Migration-Guide) to help you migrate from older versions to FluentStorage 8!**
 
+#### FluentStorage 8.0.25
+ - **FluentStorage.Azure.Blobs**
+   - Speed: Remove redundant HTTP requests in OpenRead API
+ - **FluentStorage.Azure.Files**
+   - Speed: Remove redundant HTTP requests in OpenRead API
+   - Fix: Uploads larger than 4 MiB are supported using UploadAsync SDK API
+
 #### FluentStorage 8.0.24
  - **FluentStorage**
    - Fix: `FixedStream` Position setter does not rewind the underlying stream 
