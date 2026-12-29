@@ -491,6 +491,11 @@ public class GitStore : StoreBase {
 			return false;
 		}
 
+		// moving onto itself: nothing to do, and deleting the destination would delete the source
+		if (source == destination) {
+			return overwrite;
+		}
+
 		if (File.Exists(destination)) {
 			if (!overwrite) {
 				return false;
@@ -506,8 +511,15 @@ public class GitStore : StoreBase {
 		File.Move(source, destination);
 
 		string sourceAttr = source + AttributesFileExtension;
+		string destinationAttr = destination + AttributesFileExtension;
+
+		// the metadata of the replaced file
+		if (File.Exists(destinationAttr)) {
+			File.Delete(destinationAttr);
+		}
+
 		if (File.Exists(sourceAttr)) {
-			File.Move(sourceAttr, destination + AttributesFileExtension);
+			File.Move(sourceAttr, destinationAttr);
 		}
 
 		await MaybeCommitAsync().ConfigureAwait(false);

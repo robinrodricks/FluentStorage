@@ -44,6 +44,36 @@ public class GitStoreTest {
 	}
 
 	[Fact]
+	public async Task MoveObject_OntoItself_KeepsTheFile() {
+		using GitStore store = CreateStore();
+		await SetObject(store, "a.txt", "aaa");
+
+		Assert.True(await store.MoveObject("a.txt", "/a.txt", true));
+
+		Assert.Equal("aaa", await store.GetText("a.txt"));
+		Assert.Equal("a.txt", (await store.GetObjectInfo("a.txt")).Metadata["key"]);
+	}
+
+	[Fact]
+	public async Task MoveObject_BothHaveMetadata_ReplacesFileAndMetadata() {
+		using GitStore store = CreateStore();
+		await SetObject(store, "a.txt", "aaa");
+		await SetObject(store, "b.txt", "bbb");
+
+		Assert.True(await store.MoveObject("a.txt", "b.txt", true));
+
+		Assert.Equal("aaa", await store.GetText("b.txt"));
+		Assert.Equal("a.txt", (await store.GetObjectInfo("b.txt")).Metadata["key"]);
+	}
+
+	private static async Task SetObject(GitStore store, string path, string content) {
+		await store.SetText(path, content);
+		StoreObject info = await store.GetObjectInfo(path);
+		info.Metadata["key"] = path;
+		await store.SetObjectInfo(info);
+	}
+
+	[Fact]
 	public async Task Push_IsVisibleInSecondClone() {
 		string remotePath = GitTestHelpers.CreateSeedRepository();
 		using GitStore store = CreateStoreFromRemote(remotePath);
