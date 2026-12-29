@@ -991,12 +991,30 @@ public class AzureBlobStore : StoreBase, IAzureBlobStore {
 
 		(BlobContainerClient container, string path) = await GetPartsAsync(fullPath, false).ConfigureAwait(false);
 
+		// the container does not exist
+		if (container == null) return false;
+
+		// the container itself
+		if (StoragePath.IsRootPath(path)) return true;
+
+		path = StoragePath.Normalize(path);
+
+		// the separator keeps out blobs whose name only starts with the folder name
 		await foreach (BlobItem blob in container.GetBlobsAsync(
-			               prefix: fullPath,
-			               cancellationToken: cancellationToken)) {
+			               prefix: path + StoragePath.PathSeparator,
+			               cancellationToken: cancellationToken).ConfigureAwait(false)) {
 			return true;
 		}
-		return false;
+
+		// an empty folder of an account with a hierarchical namespace is a blob with this metadata
+		try {
+			BlobProperties properties = await container.GetBlobClient(path).GetPropertiesAsync(cancellationToken: cancellationToken).ConfigureAwait(false);
+
+			return properties.Metadata.TryGetValue("hdi_isfolder", out string isFolder) && isFolder == "true";
+		}
+		catch (RequestFailedException ex) when (ex.Status == 404) {
+			return false;
+		}
 	}
 
 }
