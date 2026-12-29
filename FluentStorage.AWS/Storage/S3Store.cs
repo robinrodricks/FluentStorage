@@ -572,7 +572,8 @@ public class S3Store : StoreBase, IS3Storage {
 					client,
 					blob,
 					_bucketName,
-					StoragePath.Normalize(blob.FullPath)).ConfigureAwait(false);
+					StoragePath.Normalize(blob.FullPath),
+					cancellationToken).ConfigureAwait(false);
 			}
 		}
 	}
@@ -1023,7 +1024,8 @@ public class S3Store : StoreBase, IS3Storage {
 				Key = objectPath
 			}, cancellationToken).ConfigureAwait(false);
 
-			return AwsTier.ToFluentTier.TryGetValue(response.StorageClass, out StorageTier tier)
+			// S3 does not send the storage class of objects in the standard one
+			return AwsTier.ToFluentTier.TryGetValue(response.StorageClass ?? S3StorageClass.Standard, out StorageTier tier)
 				? tier
 				: StorageTier.Unknown;
 		}

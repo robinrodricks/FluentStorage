@@ -1,4 +1,6 @@
-﻿using System.Collections.Generic;
+﻿using System;
+using System.Collections.Generic;
+using System.Globalization;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
@@ -16,25 +18,44 @@ static class AwsConverter {
 	/// </summary>
 	private const string MetaDataHeaderPrefix = "x-amz-meta-";
 
-	public static async Task UpdateMetadataAsync(AmazonS3Client client, StoreObject blob, string bucketName, string key) {
+	private static readonly string[] ReplacedHeaders = {
+		"Content-Type", "Content-Encoding", "Content-Disposition", "Content-Language", "Cache-Control"
+	};
+
+	public static async Task UpdateMetadataAsync(AmazonS3Client client, StoreObject blob, string bucketName, string key, CancellationToken cancellationToken) {
 		// there is no way to update metadata in S3, and the only way is to recreate it
 		// however, you can copy object on top of itself (effectively a replace) and rewrite metadata, and this won't have to download the blob on the client
+
+		// the copy does not take over any of these, so read the current values first
+		GetObjectMetadataResponse current = await client.GetObjectMetadataAsync(bucketName, key, cancellationToken).ConfigureAwait(false);
 
 		var request = new CopyObjectRequest {
 			SourceBucket = bucketName,
 			DestinationBucket = bucketName,
 			SourceKey = key,
 			DestinationKey = key,
-			ContentType = (string)blob.Properties["ContentType"],
+			// the SDK can only send a valid date
+			Expires = DateTimeOffset.TryParse(current.ExpiresString, CultureInfo.InvariantCulture, DateTimeStyles.None, out _) ? current.ExpiresString : null,
+			StorageClass = current.StorageClass,
+			WebsiteRedirectLocation = current.WebsiteRedirectLocation,
 			MetadataDirective = S3MetadataDirective.REPLACE
 		};
 
+		foreach (string header in ReplacedHeaders) {
+			blob.Properties.TryGetValue(header, out object property);
+			string value = property as string ?? current.Headers[header];
+			if (!string.IsNullOrEmpty(value))
+				request.Headers[header] = value;
+		}
+
+		if (blob.Properties.TryGetValue("ContentType", out object contentType))
+			request.ContentType = (string)contentType;
 
 		foreach (KeyValuePair<string, string> pair in blob.Metadata) {
 			request.Metadata[pair.Key] = pair.Value;
 		}
 
-		await client.CopyObjectAsync(request).ConfigureAwait(false);
+		await client.CopyObjectAsync(request, cancellationToken).ConfigureAwait(false);
 	}
 
 	private static async Task AppendMetadataAsync(AmazonS3Client client, string bucketName, StoreObject blob, CancellationToken cancellationToken = default) {
