@@ -43,6 +43,22 @@ public class S3StoreMetadataTests {
 	}
 
 	[Fact]
+	public async Task SetObjectInfo_HeadersTheObjectDoesNotHave_AreNotSent() {
+		_s3.OptionalHeaders = false;
+		using S3Store store = CreateStore();
+
+		await store.SetObjectInfo(new StoreObject("file.json"));
+
+		Assert.Equal("application/json", _s3.Copied("Content-Type"));
+		Assert.Null(_s3.Copied("Content-Encoding"));
+		Assert.Null(_s3.Copied("Content-Disposition"));
+		Assert.Null(_s3.Copied("Content-Language"));
+		Assert.Null(_s3.Copied("Cache-Control"));
+		Assert.Null(_s3.Copied("Expires"));
+		Assert.Null(_s3.Copied("x-amz-storage-class"));
+	}
+
+	[Fact]
 	public async Task SetObjectInfo_ContentTypeProperty_ReplacesTheContentType() {
 		using S3Store store = CreateStore();
 		var info = new StoreObject("file.json");
@@ -87,6 +103,9 @@ public class S3StoreMetadataTests {
 
 		public string Expires { get; set; } = "Thu, 01 Jan 2032 00:00:00 GMT";
 
+		/// <summary>Whether the object has headers besides Content-Type.</summary>
+		public bool OptionalHeaders { get; set; } = true;
+
 		private HttpRequestMessage _copy;
 
 		/// <summary>The value of a header of the copy request.</summary>
@@ -103,11 +122,13 @@ public class S3StoreMetadataTests {
 				response.Content = new StringContent("{}", Encoding.UTF8);
 				response.Content.Headers.ContentType = new System.Net.Http.Headers.MediaTypeHeaderValue("application/json");
 				response.Content.Headers.LastModified = DateTimeOffset.UtcNow;
-				response.Content.Headers.TryAddWithoutValidation("Content-Encoding", "gzip");
-				response.Content.Headers.TryAddWithoutValidation("Content-Disposition", "attachment");
-				response.Content.Headers.TryAddWithoutValidation("Content-Language", "en");
-				response.Content.Headers.TryAddWithoutValidation("Expires", Expires);
-				response.Headers.TryAddWithoutValidation("Cache-Control", "max-age=60");
+				if (OptionalHeaders) {
+					response.Content.Headers.TryAddWithoutValidation("Content-Encoding", "gzip");
+					response.Content.Headers.TryAddWithoutValidation("Content-Disposition", "attachment");
+					response.Content.Headers.TryAddWithoutValidation("Content-Language", "en");
+					response.Content.Headers.TryAddWithoutValidation("Expires", Expires);
+					response.Headers.TryAddWithoutValidation("Cache-Control", "max-age=60");
+				}
 				response.Headers.TryAddWithoutValidation("ETag", "\"99914b932bd37a50b983c5e7c90ae93b\"");
 				if (StorageClass != null)
 					response.Headers.Add("x-amz-storage-class", StorageClass);
