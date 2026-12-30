@@ -578,6 +578,9 @@ public class AzureBlobStore : StoreBase, IAzureBlobStore {
 	public override async Task DeleteObject(string fullPath, CancellationToken cancellationToken = default) {
 		(BlobContainerClient container, string path) = await GetPartsAsync(fullPath, false).ConfigureAwait(false);
 
+		// nothing to delete if the container does not exist
+		if (container == null) return;
+
 		if (StoragePath.IsRootPath(path)) {
 			//deleting the entire container / filesystem
 			await container.DeleteIfExistsAsync(cancellationToken: cancellationToken).ConfigureAwait(false);
@@ -596,7 +599,7 @@ public class AzureBlobStore : StoreBase, IAzureBlobStore {
 					//this might be a folder reference, just try it
 
 					await foreach (BlobItem recursedFile in
-					               container.GetBlobsAsync(prefix: path, cancellationToken: cancellationToken).ConfigureAwait(false)) {
+					               container.GetBlobsAsync(prefix: StoragePath.Normalize(path) + StoragePath.PathSeparator, cancellationToken: cancellationToken).ConfigureAwait(false)) {
 						BlobClient client = container.GetBlobClient(recursedFile.Name);
 						await client.DeleteIfExistsAsync(cancellationToken: cancellationToken).ConfigureAwait(false);
 					}
