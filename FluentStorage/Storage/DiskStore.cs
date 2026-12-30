@@ -323,7 +323,8 @@ internal class DiskStore : StoreBase {
 		// exit if file exists and overwriting is disabled
 		if (!overwrite && _fileSystem.File.Exists(path)) return null;
 
-		return _fileSystem.File.OpenWrite(path);
+		// File.OpenWrite would keep the end of a longer existing file
+		return _fileSystem.File.Create(path);
 	}
 
 	public override async Task<Stream> OpenRange(string fullPath,long offset,long length,CancellationToken cancellationToken = default) {
