@@ -348,23 +348,20 @@ public class GoogleCloudStore : StoreBase {
 		}
 		else {
 
-			bool hasFiles = false;
+			// the empty object that stands for the folder itself
+			GObject placeholder = null;
 
-			await foreach (var obj in _client.ListObjectsAsync(_bucketName,folderPath,
-					               new ListObjectsOptions {Delimiter = "/"})
-				               .WithCancellation(cancellationToken)) {
-
-				hasFiles = true;
-				break;
-			}
-
-			if (hasFiles)
-				throw new StorageException("Directory is not empty and recursive deletion is disabled! Enable recursive deletion and try again.");
-
+			// list without a delimiter, as objects in subfolders are left out otherwise
 			await foreach (var obj in _client.ListObjectsAsync(_bucketName, folderPath).WithCancellation(cancellationToken)) {
 
-				await _client.DeleteObjectAsync(obj, cancellationToken: cancellationToken);
+				if (obj.Name != folderPath)
+					throw new StorageException("Directory is not empty and recursive deletion is disabled! Enable recursive deletion and try again.");
+
+				placeholder = obj;
 			}
+
+			if (placeholder != null)
+				await _client.DeleteObjectAsync(placeholder, cancellationToken: cancellationToken);
 		}
 	}
 
