@@ -232,46 +232,63 @@ public class SftpStore : StoreBase {
 
 		SftpClient client = Client();
 
-		// clean paths
-		var fullPathsWithRoot = fullPaths.Select(AddRootDirAndNormalize).ToList();
+		var results = new List<StoreObject>();
 
-		// the objects found, by path
-		var found = new Dictionary<string, StoreObject>();
+		// the files of each folder by path, so that a folder is listed only once if several objects are in it
+		var folders = new Dictionary<string, Dictionary<string, SftpFile>>();
 
-		// list each folder once
-		foreach (var fullPathGrouping in fullPathsWithRoot.GroupBy(p => AddAbsolutePrefix(StoragePath.GetParent(p)))) {
+		// per object
+		foreach (string fullPath in fullPaths.Select(AddRootDirAndNormalize)) {
 
 			// stop if cancelled
 			if (cancellationToken.IsCancellationRequested) {
 				break;
 			}
 
-			var wanted = new HashSet<string>(fullPathGrouping);
-
-			try {
-
-				// get the listing for the dir and collect paths where it matches the required object paths
-				await foreach (SftpFile sftpFile in client.ListDirectoryAsync(fullPathGrouping.Key, cancellationToken)) {
-					if ((sftpFile.IsDirectory || sftpFile.IsRegularFile) && wanted.Contains(sftpFile.FullName)) {
-						StoreObject obj = ConvertSftpFileToBlob(sftpFile);
-
-						// If using a RootDirectory, remove it from the object full path
-						if (RootDirectory != null) {
-							obj.SetFullPath(obj.FullPath.Substring(RootDirectory.Length));
-						}
-
-						found[sftpFile.FullName] = obj;
-					}
-				}
+			// get the listing of the parent folder
+			string folder = AddAbsolutePrefix(StoragePath.GetParent(fullPath));
+			if (!folders.TryGetValue(folder, out Dictionary<string, SftpFile> files)) {
+				files = await GetFilesByPath(client, folder, cancellationToken);
+				folders.Add(folder, files);
 			}
-			catch (SftpPathNotFoundException) {
-				// If the directory did not exist, the SFTP client will return this exception.
-				// To normalize with other storage implementations, its objects are null in the results.
+
+			// if the object does not exist, add null to the results
+			if (!files.TryGetValue(fullPath, out SftpFile file)) {
+				results.Add(null);
+				continue;
 			}
+
+			StoreObject obj = ConvertSftpFileToBlob(file);
+
+			// If using a RootDirectory, remove it from the object full path
+			if (RootDirectory != null) {
+				obj.SetFullPath(obj.FullPath.Substring(RootDirectory.Length));
+			}
+
+			results.Add(obj);
 		}
 
-		// one result per path in the same order, null if the object does not exist
-		return fullPathsWithRoot.Select(p => found.TryGetValue(p, out StoreObject obj) ? obj : null).ToList();
+		return results;
+	}
+
+	/// <summary>
+	/// Lists the files and folders in one folder, by their full path on the server. Empty if the folder does not exist.
+	/// </summary>
+	private static async Task<Dictionary<string, SftpFile>> GetFilesByPath(SftpClient client, string folder, CancellationToken cancellationToken) {
+		var files = new Dictionary<string, SftpFile>();
+
+		try {
+			await foreach (SftpFile file in client.ListDirectoryAsync(folder, cancellationToken)) {
+				if (file.IsDirectory || file.IsRegularFile) {
+					files[file.FullName] = file;
+				}
+			}
+		}
+		catch (SftpPathNotFoundException) {
+			// If the directory did not exist, the SFTP client will return this exception.
+		}
+
+		return files;
 	}
 
 	/// <summary>
@@ -422,13 +439,13 @@ public class SftpStore : StoreBase {
 		if (string.IsNullOrWhiteSpace(oldPath)) throw new ArgumentNullException(nameof(oldPath));
 		if (string.IsNullOrWhiteSpace(newPath)) throw new ArgumentNullException(nameof(newPath));
 
+		// check this first, because ObjectExists adds the root directory itself
+		if (!overwrite && await ObjectExists(newPath)) return false;
+
 		oldPath = AddRootDirAndNormalize(oldPath);
 		newPath = AddRootDirAndNormalize(newPath);
 
 		SftpClient client = Client();
-
-		// ObjectExists would add the root directory again
-		if (!overwrite && await client.ExistsAsync(newPath, cancellationToken)) return false;
 
 		await client.RenameFileAsync(oldPath, newPath, cancellationToken);
 
