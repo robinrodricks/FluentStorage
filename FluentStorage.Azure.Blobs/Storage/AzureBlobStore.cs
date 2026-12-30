@@ -1006,13 +1006,22 @@ public class AzureBlobStore : StoreBase, IAzureBlobStore {
 			return true;
 		}
 
-		// an empty folder of an account with a hierarchical namespace is a blob with this metadata
+		return await IsEmptyFolder(container.GetBlobClient(path), cancellationToken).ConfigureAwait(false);
+	}
+
+	/// <summary>
+	/// Checks for a folder without any blobs in it. Only storage accounts with a hierarchical namespace (Data Lake Gen2)
+	/// have these. As a listing below the folder finds nothing, look at the folder itself: the Blob API returns it as an
+	/// empty blob with the metadata "hdi_isfolder" = "true", which tells it from a file with the same name.
+	/// </summary>
+	private static async Task<bool> IsEmptyFolder(BlobClient blob, CancellationToken cancellationToken) {
 		try {
-			BlobProperties properties = await container.GetBlobClient(path).GetPropertiesAsync(cancellationToken: cancellationToken).ConfigureAwait(false);
+			BlobProperties properties = await blob.GetPropertiesAsync(cancellationToken: cancellationToken).ConfigureAwait(false);
 
 			return properties.Metadata.TryGetValue("hdi_isfolder", out string isFolder) && isFolder == "true";
 		}
 		catch (RequestFailedException ex) when (ex.Status == 404) {
+			// neither a folder nor a file
 			return false;
 		}
 	}
