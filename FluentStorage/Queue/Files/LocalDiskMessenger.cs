@@ -1,6 +1,7 @@
 ﻿using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
+using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Threading;
@@ -16,6 +17,8 @@ namespace FluentStorage.Queue.Files;
 class LocalDiskMessenger : IQueue {
 	private const string FileExtension = ".snm";
 
+	private static long _lastTicks;
+
 	private readonly string _root;
 #if NETSTANDARD2_1_OR_GREATER || NET6_0_OR_GREATER
 		private readonly IDictionary<string, (FileSystemWatcher Watcher, FileSystemEventHandler handler, ISet<IQueueProcessor> Processors)> _watchers;
@@ -29,10 +32,15 @@ class LocalDiskMessenger : IQueue {
 	}
 
 	private static string GenerateDiskId() {
-		DateTime now = DateTime.UtcNow;
+		// use every tick only once, as messages sent in quick succession can see the same time
+		long last, ticks;
+		do {
+			last = Interlocked.Read(ref _lastTicks);
+			ticks = Math.Max(DateTime.UtcNow.Ticks, last + 1);
+		} while (Interlocked.CompareExchange(ref _lastTicks, ticks, last) != last);
 
 		//generate sortable file name, so that we can get the oldest item or newest item easily
-		return now.ToString("yyyy-MM-dd-hh-mm-ss-ffff") + FileExtension;
+		return new DateTime(ticks, DateTimeKind.Utc).ToString("yyyy-MM-dd-HH-mm-ss-fffffff", CultureInfo.InvariantCulture) + FileExtension;
 	}
 
 	private static QueueMessage ToQueueMessage(FileInfo fi) {
