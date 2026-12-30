@@ -17,7 +17,8 @@ class MemoryMessenger : IQueue {
 
 	public Task CreateChannels(IEnumerable<string> channelNames, CancellationToken cancellationToken = default) {
 		foreach (string channelName in channelNames) {
-			_queues[channelName] = new ConcurrentQueue<QueueMessage>();
+			// keep the messages of a channel that already exists
+			_queues.TryAdd(channelName, new ConcurrentQueue<QueueMessage>());
 		}
 
 		return Task.CompletedTask;
@@ -50,7 +51,7 @@ class MemoryMessenger : IQueue {
 		if (channelName is null)
 			throw new ArgumentNullException(nameof(channelName));
 
-		return Task.FromResult<List<QueueMessage>>(GetMessages(channelName, count, true, null));
+		return Task.FromResult<List<QueueMessage>>(GetQueue(channelName).Where(m => IsVisible(m, DateTimeOffset.UtcNow)).Take(count).ToList());
 	}
 
 	public Task<List<QueueMessage>> ReceiveMessages(
@@ -58,38 +59,38 @@ class MemoryMessenger : IQueue {
 		if (channelName is null)
 			throw new ArgumentNullException(nameof(channelName));
 
-		return Task.FromResult<List<QueueMessage>>(GetMessages(channelName, count, false, visibility));
+		return Task.FromResult<List<QueueMessage>>(GetMessages(channelName, count, visibility));
 	}
 
-	private List<QueueMessage> GetMessages(string channelName, int count, bool peekOnly, TimeSpan? visibility) {
+	private List<QueueMessage> GetMessages(string channelName, int count, TimeSpan? visibility) {
 		var result = new List<QueueMessage>();
 		ConcurrentQueue<QueueMessage> queue = GetQueue(channelName);
 
-		DateTime now = DateTime.UtcNow;
+		DateTimeOffset now = DateTimeOffset.UtcNow;
 		DateTimeOffset nextVisible = now + (visibility ?? TimeSpan.FromMinutes(1));
 
-		while (result.Count < count) {
+		// Go through the queue at most once. Messages that are not visible yet go back to the end, and once one
+		// did, the rest has to follow it to keep the order.
+		bool requeued = false;
+		for (int i = queue.Count; i > 0 && (result.Count < count || requeued); i--) {
 			if (!queue.TryDequeue(out QueueMessage msg))
 				break;
 
-			bool isVisible = msg.NextVisibleTime == null || (msg.NextVisibleTime.Value >= now);
-
-			if (isVisible) {
-				result.Add(msg);
-
+			if (result.Count < count && IsVisible(msg, now)) {
 				msg.NextVisibleTime = nextVisible;
-
-				if (peekOnly) {
-					queue.Enqueue(msg);
-				}
+				result.Add(msg);
 			}
 			else {
 				queue.Enqueue(msg);
+				requeued = true;
 			}
 		}
 
 		return result;
+	}
 
+	private static bool IsVisible(QueueMessage message, DateTimeOffset now) {
+		return message.NextVisibleTime == null || message.NextVisibleTime.Value <= now;
 	}
 
 	public Task SendMessages(string channelName, IEnumerable<QueueMessage> messages, CancellationToken cancellationToken = default) {
