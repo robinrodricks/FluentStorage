@@ -549,6 +549,11 @@ public abstract class StoreBase : IStore {
 			}
 		}
 
+		// the local folder as an absolute path with a trailing separator
+		string localRoot = Path.GetFullPath(localFolder);
+		if (localRoot[localRoot.Length - 1] != Path.DirectorySeparatorChar)
+			localRoot += Path.DirectorySeparatorChar;
+
 		int ok = 0, skipped = 0, failed = 0;
 		long bytes = 0;
 
@@ -567,6 +572,10 @@ public abstract class StoreBase : IStore {
 			string localFile = Path.Combine(localFolder, rel);
 
 			try {
+				// object names are chosen by whoever can write to the store, and can contain `..` or a rooted path
+				if (!Path.GetFullPath(localFile).StartsWith(localRoot, StringComparison.Ordinal))
+					throw new StorageException($"Object '{obj.FullPath}' resolves outside of the local folder '{localFolder}'.");
+
 				Directory.CreateDirectory(Path.GetDirectoryName(localFile)!);
 
 				//----------------------------------------------------
