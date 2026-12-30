@@ -1,7 +1,7 @@
 ﻿using System;
 using System.Collections.Generic;
 using System.IO;
-using System.Security.Cryptography;
+using FluentStorage.Streaming;
 using Microsoft.IO;
 
 namespace FluentStorage.Sinks;
@@ -49,7 +49,8 @@ class SinkedStream : Stream {
 		try {
 			//layer sinks and move data to memory stream
 
-			Stream dest = ms;
+			// closing the sinks must not close the memory stream
+			Stream dest = new NonCloseableStream(ms);
 			var chain = new List<Stream>(sinks.Length);
 			foreach (ITransformSink sink in sinks) {
 				dest = sink.OpenWriteStream(fullPath, dest);
@@ -58,13 +59,11 @@ class SinkedStream : Stream {
 
 			parentReadStream.CopyTo(dest);
 
-			//flush all streams, especially cryptostreams
+			//close all streams, as they write their last block then (cryptostreams, gzip); start with the
+			//outermost one, because its last block still has to go through the others
 
-			foreach (Stream chainStream in chain) {
-				chainStream.Flush();
-				if (chainStream is CryptoStream cs) {
-					cs.FlushFinalBlock();
-				}
+			for (int i = chain.Count - 1; i >= 0; i--) {
+				chain[i].Dispose();
 			}
 
 			//rewind pointer to the beginning
