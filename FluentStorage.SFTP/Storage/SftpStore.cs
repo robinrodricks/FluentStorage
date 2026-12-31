@@ -234,53 +234,61 @@ public class SftpStore : StoreBase {
 
 		var results = new List<StoreObject>();
 
-		// clean paths
-		var fullPathsWithRoot = fullPaths.Select(AddRootDirAndNormalize);
+		// the files of each folder by path, so that a folder is listed only once if several objects are in it
+		var folders = new Dictionary<string, Dictionary<string, SftpFile>>();
 
-		// compute common dirs
-		var groups = fullPathsWithRoot.GroupBy(p => AddAbsolutePrefix(StoragePath.GetParent(p)));
-
-		// per dir
-		foreach (var fullPathGrouping in groups) {
-
-			string fullPath = fullPathGrouping.SingleOrDefault();
+		// per object
+		foreach (string fullPath in fullPaths.Select(AddRootDirAndNormalize)) {
 
 			// stop if cancelled
 			if (cancellationToken.IsCancellationRequested) {
 				break;
 			}
 
-			try {
-
-				// get the listing for the dir and collect paths where it matches the required object paths
-				List<StoreObject> dirListing = new List<StoreObject>();
-				await foreach (SftpFile sftpFile in client.ListDirectoryAsync(fullPathGrouping.Key, cancellationToken)) {
-					if ((sftpFile.IsDirectory || sftpFile.IsRegularFile) && sftpFile.FullName == fullPath) {
-						dirListing.Add(ConvertSftpFileToBlob(sftpFile));
-					}
-				}
-
-				if (dirListing.Any()) {
-					// If using a RootDirectory, remove it from the object full path
-					if (RootDirectory != null) {
-						foreach (var b in dirListing) {
-							b.SetFullPath(b.FullPath.Substring(RootDirectory.Length));
-						}
-					}
-					results.AddRange(dirListing);
-				}
-				else {
-					results.Add(null);
-				}
+			// get the listing of the parent folder
+			string folder = AddAbsolutePrefix(StoragePath.GetParent(fullPath));
+			if (!folders.TryGetValue(folder, out Dictionary<string, SftpFile> files)) {
+				files = await GetFilesByPath(client, folder, cancellationToken);
+				folders.Add(folder, files);
 			}
-			catch (SftpPathNotFoundException) {
-				// If the directory did not exist, the SFTP client will return this exception.
-				// To normalize with other storage implementations, we'll add null to the results.
+
+			// if the object does not exist, add null to the results
+			if (!files.TryGetValue(fullPath, out SftpFile file)) {
 				results.Add(null);
+				continue;
 			}
+
+			StoreObject obj = ConvertSftpFileToBlob(file);
+
+			// If using a RootDirectory, remove it from the object full path
+			if (RootDirectory != null) {
+				obj.SetFullPath(obj.FullPath.Substring(RootDirectory.Length));
+			}
+
+			results.Add(obj);
 		}
 
 		return results;
+	}
+
+	/// <summary>
+	/// Lists the files and folders in one folder, by their full path on the server. Empty if the folder does not exist.
+	/// </summary>
+	private static async Task<Dictionary<string, SftpFile>> GetFilesByPath(SftpClient client, string folder, CancellationToken cancellationToken) {
+		var files = new Dictionary<string, SftpFile>();
+
+		try {
+			await foreach (SftpFile file in client.ListDirectoryAsync(folder, cancellationToken)) {
+				if (file.IsDirectory || file.IsRegularFile) {
+					files[file.FullName] = file;
+				}
+			}
+		}
+		catch (SftpPathNotFoundException) {
+			// If the directory did not exist, the SFTP client will return this exception.
+		}
+
+		return files;
 	}
 
 	/// <summary>
@@ -431,12 +439,13 @@ public class SftpStore : StoreBase {
 		if (string.IsNullOrWhiteSpace(oldPath)) throw new ArgumentNullException(nameof(oldPath));
 		if (string.IsNullOrWhiteSpace(newPath)) throw new ArgumentNullException(nameof(newPath));
 
+		// check this first, because ObjectExists adds the root directory itself
+		if (!overwrite && await ObjectExists(newPath)) return false;
+
 		oldPath = AddRootDirAndNormalize(oldPath);
 		newPath = AddRootDirAndNormalize(newPath);
 
 		SftpClient client = Client();
-
-		if (!overwrite && await ObjectExists(newPath)) return false;
 
 		await client.RenameFileAsync(oldPath, newPath, cancellationToken);
 
@@ -856,14 +865,15 @@ public class SftpStore : StoreBase {
 		}
 	}
 
+	// `fullPath` already includes the root directory
 	private async Task SetObjectInternal(Stream dataStream, bool append, SftpClient client, string fullPath, FileMode fileMode, CancellationToken cancellationToken) {
 		if (append) {
-			using (Stream dest = await client.OpenAsync(AddRootDirAndNormalize(fullPath), fileMode, FileAccess.Write, cancellationToken).ConfigureAwait(false)) {
+			using (Stream dest = await client.OpenAsync(fullPath, fileMode, FileAccess.Write, cancellationToken).ConfigureAwait(false)) {
 				await dataStream.CopyToAsync(dest, (int)_transferBufferSize, cancellationToken).ConfigureAwait(false);
 			}
 		}
 		else {
-			await client.UploadFileAsync(dataStream, AddRootDirAndNormalize(fullPath), cancellationToken).ConfigureAwait(false);
+			await client.UploadFileAsync(dataStream, fullPath, cancellationToken).ConfigureAwait(false);
 		}
 	}
 
