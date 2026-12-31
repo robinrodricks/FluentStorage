@@ -60,7 +60,7 @@ class AzureContainerBrowser : IDisposable {
 			.Select(p => StoragePath.GetParent(p))
 			.Where(p => !StoragePath.IsRootPath(p))
 			.Distinct()
-			.Select(p => new StoreObject(p, StorageObjectType.Folder))
+			.Select(p => new StoreObject(StoragePath.Combine(absoluteRoot, p), StorageObjectType.Folder))
 			.ToList();
 
 		blobs.AddRange(implicitFolders);
