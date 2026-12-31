@@ -1,4 +1,6 @@
-﻿using System.Collections.Generic;
+﻿using System;
+using System.Collections.Generic;
+using System.Globalization;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
@@ -16,25 +18,51 @@ static class AwsConverter {
 	/// </summary>
 	private const string MetaDataHeaderPrefix = "x-amz-meta-";
 
-	public static async Task UpdateMetadataAsync(AmazonS3Client client, StoreObject blob, string bucketName, string key) {
+	public static async Task UpdateMetadataAsync(AmazonS3Client client, StoreObject blob, string bucketName, string key, CancellationToken cancellationToken) {
 		// there is no way to update metadata in S3, and the only way is to recreate it
 		// however, you can copy object on top of itself (effectively a replace) and rewrite metadata, and this won't have to download the blob on the client
 
+		// such a copy also resets the headers of the object (Content-Type, Cache-Control, ...) and moves it to the
+		// STANDARD storage class, unless the request contains them, so read the current values first
+		GetObjectMetadataResponse current = await client.GetObjectMetadataAsync(bucketName, key, cancellationToken).ConfigureAwait(false);
+
 		var request = new CopyObjectRequest {
+			// copy the object onto itself
 			SourceBucket = bucketName,
 			DestinationBucket = bucketName,
 			SourceKey = key,
 			DestinationKey = key,
-			ContentType = (string)blob.Properties["ContentType"],
-			MetadataDirective = S3MetadataDirective.REPLACE
+
+			// use the metadata and headers of this request instead of those of the object
+			MetadataDirective = S3MetadataDirective.REPLACE,
+
+			// keep the storage class and the redirect, which are not part of the headers below
+			StorageClass = current.StorageClass,
+			WebsiteRedirectLocation = current.WebsiteRedirectLocation
 		};
 
+		// keep the headers
+		request.Headers.ContentType = current.Headers.ContentType;
+		request.Headers.ContentEncoding = current.Headers.ContentEncoding;
+		request.Headers.ContentDisposition = current.Headers.ContentDisposition;
+		request.Headers.ContentLanguage = current.Headers.ContentLanguage;
+		request.Headers.CacheControl = current.Headers.CacheControl;
 
+		// keep the expiry date; S3 stores any text here, but the SDK fails to send one that is not a date
+		if (DateTimeOffset.TryParse(current.ExpiresString, CultureInfo.InvariantCulture, DateTimeStyles.None, out _))
+			request.Expires = current.ExpiresString;
+
+		// the caller can set another content type (before, this property was required)
+		if (blob.Properties.TryGetValue("ContentType", out object contentType))
+			request.ContentType = (string)contentType;
+
+		// the new metadata
 		foreach (KeyValuePair<string, string> pair in blob.Metadata) {
 			request.Metadata[pair.Key] = pair.Value;
 		}
 
-		await client.CopyObjectAsync(request).ConfigureAwait(false);
+		// do the copy, which the caller can cancel
+		await client.CopyObjectAsync(request, cancellationToken).ConfigureAwait(false);
 	}
 
 	private static async Task AppendMetadataAsync(AmazonS3Client client, string bucketName, StoreObject blob, CancellationToken cancellationToken = default) {
