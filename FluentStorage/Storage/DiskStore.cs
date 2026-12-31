@@ -588,6 +588,9 @@ internal class DiskStore : StoreBase {
 
 		if (_fileSystem.File.Exists(source)) {
 
+			// moving onto itself: nothing to do, and deleting the destination would delete the source
+			if (_fileSystem.Path.GetFullPath(source) == _fileSystem.Path.GetFullPath(destination)) return overwrite;
+
 			if (_fileSystem.File.Exists(destination)) {
 				if (!overwrite) return false;
 				try {
@@ -599,9 +602,14 @@ internal class DiskStore : StoreBase {
 			_fileSystem.File.Move(source, destination);
 
 			string sourceAttrPath = GetAttrPath(source);
+			string destinationAttrPath = GetAttrPath(destination);
+
+			// the metadata of the replaced file
+			if (_fileSystem.File.Exists(destinationAttrPath)) {
+				_fileSystem.File.Delete(destinationAttrPath);
+			}
 
 			if (_fileSystem.File.Exists(sourceAttrPath)) {
-				string destinationAttrPath = GetAttrPath(destination);
 				_fileSystem.File.Move(sourceAttrPath, destinationAttrPath);
 			}
 
